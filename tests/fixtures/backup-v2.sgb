@@ -1,0 +1,1 @@
+{"version":2,"kdf":"pbkdf2-sha256","iterations":100000,"salt":"AAECAwQFBgcICQoLDA0ODw==","iv":"EBESExQVFhcYGRobHB0eHw==","data":"xk6u9zSqQu0DdpMDe5J5sq4sN3W/7yiVE2s+cnYBssePEwMAbQ/YjIpUUmDqw2XhyY1FvQ6paCv/chtQEg2zxq/AiNXg7RSW+GWg9kMCeBALJPcUr5MKrxKGZ+unlQtlNniEPsggRUx+552hNrpqtw==","mac":"DZkioKkGWsUuk7D9adLunZrkGdtj32dYX00Zeglodkg="}

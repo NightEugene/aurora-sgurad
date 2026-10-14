@@ -1,0 +1,17 @@
+<RCC>
+    <qresource prefix="/">
+        <file>qml/sguard.qml</file>
+        <file>qml/cover/DefaultCoverPage.qml</file>
+        <file>qml/pages/MainPage.qml</file>
+        <file>qml/pages/ImportMafilePage.qml</file>
+        <file>qml/pages/LoginPage.qml</file>
+        <file>qml/pages/ConfirmationsPage.qml</file>
+        <file>qml/pages/QrLoginPage.qml</file>
+        <file>qml/pages/QrConfirmPage.qml</file>
+        <file>qml/pages/ExportQrPage.qml</file>
+        <file>qml/pages/SetupPage.qml</file>
+        <file>qml/pages/ExportBackupPage.qml</file>
+        <file>qml/pages/ImportBackupPage.qml</file>
+        <file>icons/86x86/ru.nighteugene.sguard.png</file>
+    </qresource>
+</RCC>

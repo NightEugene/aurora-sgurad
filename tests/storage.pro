@@ -1,0 +1,13 @@
+TEMPLATE = app
+TARGET = storage-tests
+QT = core network testlib
+CONFIG += console c++11 link_pkgconfig
+CONFIG -= app_bundle
+PKGCONFIG += qca2-qt5
+INCLUDEPATH += ../src
+SOURCES += storage_test.cpp ../src/accountstorage.cpp ../src/account.cpp ../src/totp.cpp ../src/keystorehandler.cpp
+HEADERS += ../src/accountstorage.h ../src/account.h ../src/keystorehandler.h
+SOURCES += fakekeystore.cpp
+HEADERS += fakekeystore.h
+SOURCES += ../src/accountmodel.cpp ../src/base32.cpp ../src/steamapi.cpp ../src/steamproto.cpp ../src/steamauthmanager.cpp
+HEADERS += ../src/accountmodel.h ../src/steamauthmanager.h

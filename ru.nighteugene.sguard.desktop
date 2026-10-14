@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+X-Nemo-Application-Type=silica-qt5
+Icon=ru.nighteugene.sguard
+Exec=/usr/bin/ru.nighteugene.sguard
+Name=SGuard
+Name[ru]=SGuard
+Comment=Steam Guard codes and confirmations
+Comment[ru]=Коды и подтверждения Steam Guard
+
+[X-Application]
+Permissions=Camera;UserDirs;Internet
+OrganizationName=ru.nighteugene
+ApplicationName=sguard
