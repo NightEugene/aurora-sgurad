@@ -2,7 +2,7 @@
 
 SGuard — неофициальное приложение Steam Guard для ОС Аврора. Оно генерирует коды входа, позволяет подтверждать операции Steam и входить на других устройствах по QR-коду.
 
-Текущая версия: **1.0.1**.
+Текущая версия: **1.0.2**.
 
 ## Возможности
 
@@ -66,7 +66,7 @@ SGuard — неофициальное приложение Steam Guard для О
 
 ## Хранение данных
 
-Аккаунты, секреты и токены сессии хранятся в зашифрованном виде в `~/.config/ru.nighteugene.sguard/accounts.dat`. Ключ находится только в Aurora KeyStore. Если KeyStore недоступен или ключ утрачен, приложение показывает ошибку и не перезаписывает аккаунты.
+Аккаунты, секреты и токены сессии хранятся в зашифрованном виде в `~/.config/ru.nighteugene/sguard/accounts.dat`. Ключ находится только в Aurora KeyStore. Если KeyStore недоступен или ключ утрачен, приложение показывает ошибку и не перезаписывает аккаунты.
 
 Файл `accounts.dat.bak` содержит предыдущую локальную копию, защищённую тем же ключом. Повреждение этой копии не блокирует чтение исправного `accounts.dat`.
 
@@ -90,12 +90,12 @@ AURORA_SDK_DIR="/путь/к/AuroraSDK/sdk/<версия>"
 for BUILD_ARCH in aarch64 armv7hl x86_64; do
     "$AURORA_SDK_DIR/tools/apptool" build "--$BUILD_ARCH" \
         --srcdir=/workspace \
-        --dstdir="/workspace/build-docker/release-1.0.1/$BUILD_ARCH" \
+        --dstdir="/workspace/build-docker/release-1.0.2/$BUILD_ARCH" \
         --specfile=/workspace/rpm/ru.nighteugene.sguard.spec
 done
 ```
 
-`apptool` собирает, подписывает и валидирует пакет. Готовые RPM находятся в `build-docker/release-1.0.1/<архитектура>/RPMS/`.
+`apptool` собирает, подписывает и валидирует пакет. Готовые RPM находятся в `build-docker/release-1.0.2/<архитектура>/RPMS/`.
 
 Регрессионные тесты запускаются в x86_64 окружении SDK с Qt Test и QCA:
 

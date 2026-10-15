@@ -108,16 +108,16 @@ AccountStorage::~AccountStorage()
 
 QString AccountStorage::storageDir()
 {
-    // APM очищает AppConfigLocation при переустановке. Каталог org.app
-    // доступен в песочнице и сохраняется между установками пакета.
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-            + QLatin1Char('/') + QCoreApplication::organizationName()
-            + QLatin1Char('.') + QCoreApplication::applicationName();
+    // ОС создаёт и подключает этот каталог к песочнице при первом запуске.
+    // Произвольный соседний каталог внутри песочницы может оказаться в tmpfs.
+    return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
 }
 
 void AccountStorage::migrateLegacyDir()
 {
-    const QString legacy = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    const QString legacy = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+            + QLatin1Char('/') + QCoreApplication::organizationName()
+            + QLatin1Char('.') + QCoreApplication::applicationName();
     const QString target = storageDir();
     if (legacy == target || !QDir(legacy).exists())
         return;
@@ -127,7 +127,7 @@ void AccountStorage::migrateLegacyDir()
         const QString from = legacy + QLatin1Char('/') + QLatin1String(files[i]);
         const QString to = target + QLatin1Char('/') + QLatin1String(files[i]);
         if (QFile::exists(from) && !QFile::exists(to))
-            QFile::rename(from, to);
+            QFile::copy(from, to); // Оставить исходную копию до проверки нового хранилища.
     }
 }
 

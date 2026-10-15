@@ -171,7 +171,8 @@ private slots:
     void legacyDirectoryMigrates()
     {
         seed();
-        const QString oldDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+        const QString oldDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                + '/' + QCoreApplication::organizationName() + '.' + QCoreApplication::applicationName();
         QVERIFY(QDir().mkpath(oldDir));
         for (const QString &name : { QStringLiteral("accounts.dat"), QStringLiteral("accounts.dat.bak") })
             QVERIFY(QFile::rename(path(name), oldDir + '/' + name));
@@ -181,6 +182,18 @@ private slots:
         qDeleteAll(accounts);
         QVERIFY(!read("accounts.dat.bak").isEmpty());
         QVERIFY(storage.errorString().isEmpty());
+    }
+    void storageUsesSandboxConfigDirectory()
+    {
+        QCOMPARE(AccountStorage::storageDir(),
+                 QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation));
+        seed();
+        const QString legacy = m_dir->path() + "/sguard-tests.storage";
+        QVERIFY(!QFile::exists(legacy));
+        AccountStorage reopened;
+        const auto accounts = reopened.load();
+        QCOMPARE(accounts.size(), 1);
+        qDeleteAll(accounts);
     }
     void handlerReadiness()
     {

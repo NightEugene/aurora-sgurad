@@ -4,7 +4,7 @@
 %bcond_with keystore_permission
 
 Name:       ru.nighteugene.sguard
-Version:    1.0.1
+Version:    1.0.2
 Release:    1
 Summary:    Steam Guard / TOTP authenticator
 License:    GPLv3
@@ -53,5 +53,8 @@ sed -i '/^Permissions=/s/$/;Keystore/' %{buildroot}%{_datadir}/applications/%{na
 /usr/share/icons/hicolor/172x172/apps/ru.nighteugene.sguard.png
 
 %changelog
+* Thu Oct 15 2026 Eugene Todoruk <nighteugene@ya.ru> 1.0.2-1
+- Store account data in the persistent application config directory on first launch
+
 * Wed Oct 14 2026 Eugene Todoruk <nighteugene@ya.ru> 1.0.1-1
 - First public release: Steam Guard, Aurora KeyStore and password-protected backups

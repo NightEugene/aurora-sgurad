@@ -36,7 +36,7 @@ public:
                               QByteArray *plain, QString *error = 0);
 
     static QString storageDir();
-    // Переносит данные из AppConfigLocation в сохраняемый APM каталог org.app.
+    // Копирует данные прежнего каталога org.app в штатный каталог приложения.
     static void migrateLegacyDir();
 
     // Текст ошибки хранилища (ключ/accounts.dat), пусто если всё ок.
