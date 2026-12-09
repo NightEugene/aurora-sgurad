@@ -17,7 +17,8 @@ Page {
 
     AppBar {
         id: appBar
-        headerText: qsTr("Экспорт в QR")
+        headerText: accountModel.count > 1 ? qsTr("Экспорт в QR · %1").arg(steamAuth.accountName)
+                                           : qsTr("Экспорт в QR")
 
         AppBarSpacer {}
     }

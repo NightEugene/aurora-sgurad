@@ -126,7 +126,7 @@ public slots:
     // Возвращает свежий access token: при needauth обновляет через refresh_token
     // и сообщает новые токены в GUI-поток сигналом tokensRefreshed.
     QString refreshedAccessToken(SteamApiClient *api, const AccountSnapshot &account,
-                                 bool *needAuth)
+                                 bool *needAuth, SteamApiResult *failure = nullptr)
     {
         QString accessToken = account.accessToken;
         QString newRefresh;
@@ -139,11 +139,10 @@ public slots:
             *needAuth = false;
             return accessToken;
         }
-        qWarning("token refresh failed: http_ok=%d eresult=%d %s", res.ok, res.eresult,
-                 res.errorMessage.toUtf8().constData());
-        // Просим перелогиниться только когда сервер отверг refresh-токен
-        // (HTTP ok, но eresult != 1). Сетевая ошибка — не повод для логина.
-        *needAuth = res.ok;
+        qWarning("token refresh failed: http_ok=%d eresult=%d", res.ok, res.eresult);
+        if (failure)
+            *failure = res;
+        *needAuth = res.unauthorized || res.eresult == 27 || res.eresult == 5;
         return QString();
     }
 
@@ -155,50 +154,45 @@ public slots:
         bool needAuth = false;
         QString error;
 
-        bool ok = api.getConfirmations(account.identitySecret, account.deviceId,
-                                       account.steamId, accessToken, &items, &needAuth, &error);
-        // mobileconf флакует: "Invalid authenticator", ложный needauth (cookie
-        // привязан к IP и ломается при смене сети), сетевые сбои. Ретраим;
-        // в логин выкидываем только если сервер отверг refresh-токен.
+        const bool hasConfirmationKey = !account.identitySecret.isEmpty() && !account.deviceId.isEmpty();
+        bool listOk = false;
+        bool sessionNeedsAuth = false;
+        QList<SteamSession> sessions;
+        QString sessionError;
         bool refreshRejected = false;
-        for (int attempt = 0; !ok && attempt < 6 && !refreshRejected; ++attempt) {
-            QThread::msleep(700 * (attempt + 1));
-            if (needAuth) {
-                qWarning("getlist needauth, attempt %d", attempt);
-                if (account.refreshToken.isEmpty()) {
-                    refreshRejected = true;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            if (accessToken.isEmpty() || attempt == 1) {
+                accessToken = refreshedAccessToken(&api, account, &refreshRejected);
+                if (accessToken.isEmpty()) {
+                    needAuth = false;
+                    sessionNeedsAuth = false;
+                    error = refreshRejected ? QStringLiteral("Требуется повторный вход в Steam")
+                                            : QStringLiteral("Не удалось обновить сессию Steam");
                     break;
                 }
-                accessToken = refreshedAccessToken(&api, account, &needAuth);
-                if (needAuth) {
-                    refreshRejected = true;
-                    break;
-                }
-                QThread::msleep(1500);
             }
-            items.clear();
-            error.clear();
-            needAuth = false;
-            ok = api.getConfirmations(account.identitySecret, account.deviceId,
-                                      account.steamId, accessToken, &items, &needAuth, &error);
+            if (hasConfirmationKey && (attempt == 0 || needAuth))
+                listOk = api.getConfirmations(account.identitySecret, account.deviceId,
+                                              account.steamId, accessToken, &items, &needAuth, &error);
+            if (attempt == 0 || sessionNeedsAuth)
+                sessionError = fetchSessions(&api, accessToken, &sessions, &sessionNeedsAuth);
+            if ((!needAuth && !sessionNeedsAuth) || account.accessToken.isEmpty())
+                break;
         }
-        if (!ok) {
-            if (!refreshRejected)
-                error = QStringLiteral("Не удалось загрузить (сервер Steam нестабилен). Потяните вниз ещё раз.");
-            emit confirmationsFetched(false, refreshRejected,
-                                      error.isEmpty() ? api.lastError() : error,
-                                      QList<SteamConfirmation>(), account.revision);
-            return;
-        }
-        emit confirmationsFetched(true, false, QString(), items, account.revision);
-        fetchSessions(&api, accessToken, account.revision);
+        if (!hasConfirmationKey && error.isEmpty())
+            error = QStringLiteral("Для подтверждения операций нужны identity_secret и device_id из maFile");
+        if (!sessionError.isEmpty())
+            error = error.isEmpty() ? sessionError : error + QLatin1Char('\n') + sessionError;
+        emit sessionsFetched(sessions, account.revision);
+        emit confirmationsFetched(listOk, refreshRejected || needAuth || sessionNeedsAuth,
+                                  error, items, account.revision);
     }
 
-    void fetchSessions(SteamApiClient *api, const QString &accessToken, quint64 revision)
+    QString fetchSessions(SteamApiClient *api, const QString &accessToken,
+                          QList<SteamSession> *sessions, bool *needAuth)
     {
         QList<quint64> clientIds;
         SteamApiResult res;
-        QList<SteamSession> sessions;
         if (api->getAuthSessionsForAccount(accessToken, &clientIds, &res)) {
             for (int i = 0; i < clientIds.size(); ++i) {
                 SteamSession session;
@@ -207,26 +201,29 @@ public slots:
                 if (!api->getAuthSessionInfo(session.clientId, accessToken,
                                              &session.info, &infoRes))
                     qWarning("getAuthSessionInfo failed: eresult=%d", infoRes.eresult);
-                sessions.append(session);
+                sessions->append(session);
             }
         } else {
-            qWarning("getAuthSessionsForAccount failed: eresult=%d", res.eresult);
+            *needAuth = res.unauthorized;
+            return QStringLiteral("Не удалось загрузить ожидающие входы. %1")
+                    .arg(describeError(res, api->lastError()));
         }
-        emit sessionsFetched(sessions, revision);
+        *needAuth = false;
+        return QString();
     }
 
-    void doRespondToSession(const AccountSnapshot &account, quint64 clientId, bool confirm)
+    void doRespondToSession(const AccountSnapshot &account, quint64 clientId, int version, bool confirm)
     {
         SteamApiClient api;
         SteamApiResult res;
         QString accessToken = account.accessToken;
         bool needAuth = false;
-        bool ok = api.respondToQrLogin(1, clientId, account.steamId,
+        bool ok = api.respondToQrLogin(version, clientId, account.steamId,
                                        account.sharedSecret, confirm, accessToken, &res);
         if (!ok && res.unauthorized && !account.refreshToken.isEmpty()) {
-            accessToken = refreshedAccessToken(&api, account, &needAuth);
-            if (!needAuth)
-                ok = api.respondToQrLogin(1, clientId, account.steamId,
+            accessToken = refreshedAccessToken(&api, account, &needAuth, &res);
+            if (!accessToken.isEmpty())
+                ok = api.respondToQrLogin(version, clientId, account.steamId,
                                           account.sharedSecret, confirm, accessToken, &res);
         }
         QString error;
@@ -240,8 +237,6 @@ public slots:
         }
         emit respondFinished(ok, needAuth, error, account.revision);
         emit sessionResponded(ok, confirm, error, account.revision);
-        if (ok)
-            fetchSessions(&api, accessToken, account.revision);
     }
 
     void doRespond(const AccountSnapshot &account, const QString &confId,
@@ -255,19 +250,17 @@ public slots:
                                        account.steamId, accessToken,
                                        confId, nonce, accept, &needAuth, &error);
         if (!ok && needAuth && !account.refreshToken.isEmpty()) {
-            accessToken = refreshedAccessToken(&api, account, &needAuth);
-            if (!needAuth) {
-                needAuth = false;
+            SteamApiResult refreshResult;
+            accessToken = refreshedAccessToken(&api, account, &needAuth, &refreshResult);
+            if (accessToken.isEmpty())
+                error = describeError(refreshResult, api.lastError());
+            else
                 ok = api.sendConfirmation(account.identitySecret, account.deviceId,
                                           account.steamId, accessToken,
                                           confId, nonce, accept, &needAuth, &error);
-            }
         }
         emit respondFinished(ok, needAuth, ok ? QString()
                              : (error.isEmpty() ? api.lastError() : error), account.revision);
-        // Контракт с QML: показывать ошибку и при не-auth сбое.
-        emit sessionResponded(ok, accept, ok ? QString()
-                              : (error.isEmpty() ? api.lastError() : error), account.revision);
     }
 
     void doQrInfo(const AccountSnapshot &account, const QString &url)
@@ -275,7 +268,7 @@ public slots:
         int version = 0;
         quint64 clientId = 0;
         if (!SteamApiClient::parseChallengeUrl(url, &version, &clientId)) {
-            emit qrInfo(false, QString(), QString(), QString(),
+            emit qrInfo(false, false, QString(), QString(), QString(),
                         QStringLiteral("Это не QR-код входа Steam (s.team)"), account.revision);
             return;
         }
@@ -284,14 +277,15 @@ public slots:
         SteamApiResult res;
         QString accessToken = account.accessToken;
         bool ok = api.getAuthSessionInfo(clientId, accessToken, &info, &res);
+        bool needAuth = false;
         if (!ok && res.unauthorized && !account.refreshToken.isEmpty()) {
-            bool needAuth = false;
-            accessToken = refreshedAccessToken(&api, account, &needAuth);
-            if (!needAuth)
+            accessToken = refreshedAccessToken(&api, account, &needAuth, &res);
+            if (!accessToken.isEmpty())
                 ok = api.getAuthSessionInfo(clientId, accessToken, &info, &res);
         }
         if (!ok) {
-            emit qrInfo(false, QString(), QString(), QString(),
+            needAuth = needAuth || (res.unauthorized && !accessToken.isEmpty());
+            emit qrInfo(false, needAuth, QString(), QString(), QString(),
                         describeError(res, api.lastError()), account.revision);
             return;
         }
@@ -300,7 +294,7 @@ public slots:
             geo << info.city;
         if (!info.country.isEmpty())
             geo << info.country;
-        emit qrInfo(true, info.ip, geo.join(QStringLiteral(", ")), info.deviceName, QString(), account.revision);
+        emit qrInfo(true, false, info.ip, geo.join(QStringLiteral(", ")), info.deviceName, QString(), account.revision);
     }
 
     void doQrRespond(const AccountSnapshot &account, const QString &url, bool accept)
@@ -319,8 +313,8 @@ public slots:
         bool ok = api.respondToQrLogin(version, clientId, account.steamId,
                                        account.sharedSecret, accept, accessToken, &res);
         if (!ok && res.unauthorized && !account.refreshToken.isEmpty()) {
-            accessToken = refreshedAccessToken(&api, account, &needAuth);
-            if (!needAuth)
+            accessToken = refreshedAccessToken(&api, account, &needAuth, &res);
+            if (!accessToken.isEmpty())
                 ok = api.respondToQrLogin(version, clientId, account.steamId,
                                           account.sharedSecret, accept, accessToken, &res);
         }
@@ -333,6 +327,7 @@ public slots:
             else
                 error = describeError(res, api.lastError());
         }
+        needAuth = needAuth || (!ok && res.unauthorized && !accessToken.isEmpty());
         emit qrResponded(ok, needAuth, error, account.revision);
     }
 
@@ -445,7 +440,7 @@ signals:
     void tokensRefreshed(const QString &accessToken, const QString &refreshToken, quint64 revision);
     void setupStarted(bool ok, const QString &payloadJson, const QString &error, quint64 revision);
     void setupFinalized(bool ok, const QString &payloadJson, const QString &error, quint64 revision);
-    void qrInfo(bool ok, const QString &ip, const QString &geo,
+    void qrInfo(bool ok, bool needAuth, const QString &ip, const QString &geo,
                 const QString &device, const QString &error, quint64 revision);
     void qrResponded(bool ok, bool needAuth, const QString &error, quint64 revision);
     void confirmationsFetched(bool ok, bool needAuth, const QString &error,
@@ -575,6 +570,15 @@ QHash<int, QByteArray> SessionModel::roleNames() const
     return roles;
 }
 
+int SessionModel::versionForClient(quint64 clientId) const
+{
+    for (const SteamSession &session : m_items) {
+        if (session.clientId == clientId)
+            return session.info.version;
+    }
+    return -1;
+}
+
 void SessionModel::setItems(const QList<SteamSession> &items)
 {
     beginResetModel();
@@ -601,8 +605,8 @@ SteamAuthManager::SteamAuthManager(AccountModel *accounts, QObject *parent)
             this, SLOT(onRespondFinished(bool, bool, QString, quint64)));
     connect(m_worker, SIGNAL(tokensRefreshed(QString, QString, quint64)),
             this, SLOT(onTokensRefreshed(QString, QString, quint64)));
-    connect(m_worker, SIGNAL(qrInfo(bool, QString, QString, QString, QString, quint64)),
-            this, SLOT(onQrInfo(bool, QString, QString, QString, QString, quint64)));
+    connect(m_worker, SIGNAL(qrInfo(bool, bool, QString, QString, QString, QString, quint64)),
+            this, SLOT(onQrInfo(bool, bool, QString, QString, QString, QString, quint64)));
     connect(m_worker, SIGNAL(qrResponded(bool, bool, QString, quint64)),
             this, SLOT(onQrResponded(bool, bool, QString, quint64)));
     connect(m_worker, SIGNAL(sessionsFetched(QList<SteamSession>, quint64)),
@@ -616,6 +620,7 @@ SteamAuthManager::SteamAuthManager(AccountModel *accounts, QObject *parent)
     connect(&m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
     m_workerThread.start();
     connect(m_accounts, &AccountModel::accountsChanged, this, [this]() {
+        setError(QString());
         m_model.setItems({});
         m_sessionsModel.setItems({});
         emit sessionsUpdated();
@@ -631,12 +636,8 @@ SteamAuthManager::~SteamAuthManager()
 
 Account *SteamAuthManager::steamAccount() const
 {
-    for (int i = 0; i < m_accounts->count(); ++i) {
-        Account *account = m_accounts->accountAt(i);
-        if (account && account->type() == Account::Steam)
-            return account;
-    }
-    return 0;
+    Account *account = m_accounts->activeAccount();
+    return account && account->type() == Account::Steam ? account : nullptr;
 }
 
 bool SteamAuthManager::hasAccount() const
@@ -772,16 +773,14 @@ void SteamAuthManager::onConfirmationsFetched(bool ok, bool needAuth,
     if (!acceptsResult(revision, true))
         return;
     setBusy(false);
-    if (!ok) {
+    m_model.setItems(items);
+    if (!ok || !error.isEmpty()) {
         setError(error);
-        if (needAuth) {
-            qWarning("needLogin from onConfirmationsFetched");
-            emit needLogin();
-        }
         emit confirmationsFailed(error);
+        if (needAuth)
+            emit needLogin();
         return;
     }
-    m_model.setItems(items);
     emit confirmationsReady();
 }
 
@@ -872,7 +871,7 @@ void SteamAuthManager::respondQrLogin(const QString &url, bool accept)
                               Q_ARG(bool, accept));
 }
 
-void SteamAuthManager::onQrInfo(bool ok, const QString &ip, const QString &geo,
+void SteamAuthManager::onQrInfo(bool ok, bool needAuth, const QString &ip, const QString &geo,
                                 const QString &device, const QString &error, quint64 revision)
 {
     if (!acceptsResult(revision, true))
@@ -881,6 +880,8 @@ void SteamAuthManager::onQrInfo(bool ok, const QString &ip, const QString &geo,
     if (!ok) {
         setError(error);
         emit qrSessionInfoFailed(error);
+        if (needAuth)
+            emit needLogin();
         return;
     }
     QStringList parts;
@@ -952,7 +953,8 @@ void SteamAuthManager::respondToSession(const QString &clientId, bool confirm)
         return;
     bool okNum = false;
     const quint64 id = clientId.toULongLong(&okNum);
-    if (!okNum)
+    const int version = m_sessionsModel.versionForClient(id);
+    if (!okNum || version < 0 || version > 65535)
         return;
     if (account->refreshToken().isEmpty()) {
         qWarning("needLogin from respondToSession");
@@ -963,7 +965,7 @@ void SteamAuthManager::respondToSession(const QString &clientId, bool confirm)
     setBusy(true);
     QMetaObject::invokeMethod(m_worker, "doRespondToSession", Qt::QueuedConnection,
                               Q_ARG(AccountSnapshot, snapshotOf(account, m_accounts->revision())),
-                              Q_ARG(quint64, id),
+                              Q_ARG(quint64, id), Q_ARG(int, version),
                               Q_ARG(bool, confirm));
 }
 

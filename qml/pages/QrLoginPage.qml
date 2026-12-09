@@ -117,12 +117,12 @@ Page {
     QrScanner {
         id: qrScanner
         onDecoded: {
+            active = false
             if (!steamAuth.isQrChallenge(text)) {
                 errorLabel.text = qsTr("Это не QR-код входа Steam (ожидается ссылка s.team)")
                 resumeTimer.restart()
                 return
             }
-            active = false
             pageStack.replace(Qt.resolvedUrl("QrConfirmPage.qml"),
                               { challengeUrl: text })
         }

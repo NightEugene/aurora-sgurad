@@ -300,16 +300,9 @@ static int testRefreshCli()
 {
     QCA::Initializer init;
     AccountStorage storage;
-    QList<Account *> accounts = storage.load();
-    if (accounts.isEmpty()) {
-        std::fprintf(stderr, "no accounts\n");
-        return 1;
-    }
-    Account *a = 0;
-    for (int i = 0; i < accounts.size(); ++i)
-        if (accounts.at(i)->type() == Account::Steam)
-            a = accounts.at(i);
-    if (!a) {
+    AccountModel model(&storage);
+    const Account *a = model.activeAccount();
+    if (!a || a->type() != Account::Steam) {
         std::fprintf(stderr, "no steam account\n");
         return 1;
     }
@@ -341,7 +334,6 @@ static int testRefreshCli()
                     i, ok, needAuth, items.size(), error.toUtf8().constData());
         QThread::msleep(800);
     }
-    qDeleteAll(accounts);
     return 0;
 }
 
@@ -511,7 +503,7 @@ int main(int argc, char *argv[])
     QScopedPointer<QGuiApplication> app(Aurora::Application::application(argc, argv));
     app->setOrganizationName(QStringLiteral("ru.nighteugene"));
     app->setApplicationName(QStringLiteral("sguard"));
-    app->setApplicationVersion(QStringLiteral("1.0.2"));
+    app->setApplicationVersion(QStringLiteral("1.1.0"));
     qInstallMessageHandler(guiMessageHandler);
     AccountStorage::migrateLegacyDir();
     QDir().mkpath(AccountStorage::storageDir());

@@ -49,7 +49,7 @@ struct SteamApiResult
 {
     bool ok;
     int eresult;
-    bool unauthorized; // HTTP 401 — токен отвергнут, имеет смысл refresh
+    bool unauthorized; // HTTP 401 или отказ в авторизации в x-eresult
     QString errorMessage;
     SteamApiResult() : ok(false), eresult(0), unauthorized(false) {}
 };
@@ -74,7 +74,8 @@ struct SteamQrSessionInfo
     QString country;
     QString deviceName;
     int platformType;
-    SteamQrSessionInfo() : platformType(0) {}
+    int version;
+    SteamQrSessionInfo() : platformType(0), version(1) {}
 };
 
 struct SteamSession
@@ -100,7 +101,8 @@ struct SteamLinkResult
 class SteamApiClient
 {
 public:
-    SteamApiClient();
+    // Клиент принимает владение сетевым менеджером.
+    explicit SteamApiClient(QNetworkAccessManager *manager = nullptr);
     ~SteamApiClient();
 
     QString lastError() const { return m_lastError; }

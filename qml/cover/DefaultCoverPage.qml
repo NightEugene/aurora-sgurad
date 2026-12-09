@@ -29,7 +29,7 @@ CoverBackground {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             truncationMode: TruncationMode.Fade
-            text: accountModel.coverName
+            text: accountModel.activeName
             color: Theme.secondaryColor
             font.pixelSize: Theme.fontSizeSmall
         }
@@ -37,7 +37,7 @@ CoverBackground {
         Label {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            text: cover.codeVisible ? accountModel.coverCode : "•••••"
+            text: cover.codeVisible ? accountModel.activeCode : "•••••"
             color: Theme.highlightColor
             font.pixelSize: Theme.fontSizeHuge
             font.bold: true
@@ -56,7 +56,7 @@ CoverBackground {
 
         CoverAction {
             iconSource: "image://theme/icon-cover-copy"
-            onTriggered: clipboard.copy(accountModel.coverCode)
+            onTriggered: clipboard.copy(accountModel.activeCode)
         }
     }
 }

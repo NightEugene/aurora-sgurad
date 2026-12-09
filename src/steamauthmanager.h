@@ -55,6 +55,7 @@ public:
     QHash<int, QByteArray> roleNames() const;
 
     void setItems(const QList<SteamSession> &items);
+    int versionForClient(quint64 clientId) const;
 
 private:
     QList<SteamSession> m_items;
@@ -125,7 +126,7 @@ private slots:
     void onSessionsFetched(const QList<SteamSession> &sessions, quint64 revision);
     void onRespondFinished(bool ok, bool needAuth, const QString &error, quint64 revision);
     void onTokensRefreshed(const QString &accessToken, const QString &refreshToken, quint64 revision);
-    void onQrInfo(bool ok, const QString &ip, const QString &geo,
+    void onQrInfo(bool ok, bool needAuth, const QString &ip, const QString &geo,
                   const QString &device, const QString &error, quint64 revision);
     void onQrResponded(bool ok, bool needAuth, const QString &error, quint64 revision);
     void onSetupStarted(bool ok, const QString &payloadJson, const QString &error, quint64 revision);

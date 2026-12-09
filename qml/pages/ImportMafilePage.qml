@@ -21,8 +21,6 @@ Page {
             var name = accountModel.mafileInfo(pathField.text, true)
             if (name.length > 0)
                 showAccount(name)
-            else
-                errorLabel.text = qsTr("Не удалось прочитать maFile")
         }
     }
 
@@ -85,9 +83,9 @@ Page {
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 visible: accountModel.count > 0
                 wrapMode: Text.Wrap
-                color: Theme.errorColor
+                color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeSmall
-                text: qsTr("Импорт заменит текущий аккаунт")
+                text: qsTr("После импорта этот аккаунт станет выбранным.")
             }
 
             Button {
@@ -157,7 +155,7 @@ Page {
                         if (jsonErr.length === 0) {
                             pageStack.pop()
                         } else {
-                            errorLabel.text = qsTr("Некорректный JSON maFile")
+                            errorLabel.text = jsonErr
                         }
                         return
                     }
@@ -178,18 +176,10 @@ Page {
                                                    + "или нет manifest.json рядом с файлом")
                             return
                         }
-                    } else {
-                        var name = accountModel.mafileInfo(pathField.text, true)
-                        if (name.length === 0) {
-                            errorLabel.text = qsTr("Не удалось прочитать maFile")
-                            return
-                        }
-                        json = pathField.text  // импорт по пути
                     }
 
-                    var error = accountModel.isMafileEncrypted(pathField.text, true)
-                            ? accountModel.importMafileFromJson(json)
-                            : accountModel.importMafileFromPath(pathField.text)
+                    var error = json.length > 0 ? accountModel.importMafileFromJson(json)
+                                               : accountModel.importMafileFromPath(pathField.text)
                     if (error.length === 0) {
                         pageStack.pop()
                     } else {

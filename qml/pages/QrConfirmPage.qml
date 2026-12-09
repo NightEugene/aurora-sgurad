@@ -11,17 +11,27 @@ Page {
     property bool pendingConfirm: false
     property bool loginPushed: false
 
-    Component.onCompleted: steamAuth.fetchQrSessionInfo(challengeUrl)
+    property bool infoLoaded: false
+    property bool loadOnActivation: true
+
+    onStatusChanged: {
+        if (status === PageStatus.Active && loadOnActivation) {
+            loadOnActivation = false
+            steamAuth.fetchQrSessionInfo(challengeUrl)
+        }
+    }
 
     Connections {
         target: steamAuth
         onNeedLogin: {
             if (page.loginPushed || pageStack.busy)
                 return
+            page.infoLoaded = false
             page.loginPushed = true
             var login = pageStack.push(Qt.resolvedUrl("LoginPage.qml"))
             login.loggedIn.connect(function() {
                 page.loginPushed = false
+                page.loadOnActivation = true
                 pageStack.pop(page)
             })
             login.Component.onDestruction.connect(function() {
@@ -29,9 +39,12 @@ Page {
             })
         }
         onQrSessionInfoReady: {
+            errorLabel.text = ""
+            page.infoLoaded = true
             detailsLabel.text = details
         }
         onQrSessionInfoFailed: {
+            page.infoLoaded = false
             errorLabel.text = error
         }
         onQrLoginResponded: {
@@ -96,6 +109,13 @@ Page {
                 font.pixelSize: Theme.fontSizeSmall
             }
 
+            Button {
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: !page.infoLoaded && !steamAuth.busy && errorLabel.text.length > 0
+                text: qsTr("Повторить запрос")
+                onClicked: steamAuth.fetchQrSessionInfo(page.challengeUrl)
+            }
+
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: Theme.paddingLarge
@@ -103,7 +123,7 @@ Page {
 
                 Button {
                     text: qsTr("Подтвердить")
-                    enabled: !steamAuth.busy
+                    enabled: page.infoLoaded && !steamAuth.busy
                     onClicked: {
                         page.pendingConfirm = true
                         steamAuth.respondQrLogin(page.challengeUrl, true)
@@ -112,7 +132,7 @@ Page {
 
                 Button {
                     text: qsTr("Отклонить")
-                    enabled: !steamAuth.busy
+                    enabled: page.infoLoaded && !steamAuth.busy
                     onClicked: {
                         page.pendingConfirm = false
                         steamAuth.respondQrLogin(page.challengeUrl, false)

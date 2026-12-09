@@ -7,21 +7,66 @@
 
 #include <QDateTime>
 #include <QStandardPaths>
+#include <QSettings>
 #include <QTimer>
 #include <QUrl>
 
 #include <cstdio>
 
+namespace {
+
+QString preferencesPath()
+{
+    return AccountStorage::storageDir() + QStringLiteral("/preferences.ini");
+}
+
+int matchingAccount(const QList<Account*> &accounts, const Account *incoming)
+{
+    if (incoming->type() == Account::Steam && incoming->steamId()) {
+        for (int i = 0; i < accounts.size(); ++i) {
+            const Account *current = accounts.at(i);
+            if (current->type() == Account::Steam && current->steamId() == incoming->steamId())
+                return i;
+        }
+    }
+    for (int i = 0; i < accounts.size(); ++i) {
+        const Account *current = accounts.at(i);
+        if (current->type() != incoming->type())
+            continue;
+        if (incoming->type() == Account::Steam) {
+            // Без Steam ID различаем записи по секрету, включая безымянные maFile.
+            if ((!current->steamId() || !incoming->steamId()) && current->secret() == incoming->secret())
+                return i;
+        } else if (current->name() == incoming->name() && current->issuer() == incoming->issuer()) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+}
+
 AccountModel::AccountModel(AccountStorage *storage, QObject *parent)
     : QAbstractListModel(parent)
     , m_storage(storage)
-    , m_coverIndex(0)
+    , m_activeIndex(-1)
     , m_lastImportCount(0)
     , m_revision(0)
 {
     m_accounts = m_storage->load();
     for (int i = 0; i < m_accounts.size(); ++i)
         m_accounts.at(i)->setParent(this);
+    QSettings preferences(preferencesPath(), QSettings::IniFormat);
+    m_activeIndex = preferences.value(QStringLiteral("activeIndex"), -1).toInt();
+    if (!activeAccount()) {
+        m_activeIndex = m_accounts.isEmpty() ? -1 : 0;
+        for (int i = 0; i < m_accounts.size(); ++i) {
+            if (m_accounts.at(i)->type() == Account::Steam) {
+                m_activeIndex = i;
+                break;
+            }
+        }
+    }
     setStorageError(m_storage->errorString());
 
     QTimer *timer = new QTimer(this);
@@ -48,6 +93,7 @@ QVariant AccountModel::data(const QModelIndex &index, int role) const
     case CodeRole: return account->code();
     case TimeLeftRole: return account->timeLeft();
     case TypeRole: return account->typeString();
+    case SteamIdRole: return account->steamId() ? QString::number(account->steamId()) : QString();
     }
     return QVariant();
 }
@@ -60,6 +106,7 @@ QHash<int, QByteArray> AccountModel::roleNames() const
     roles[CodeRole] = "code";
     roles[TimeLeftRole] = "timeLeft";
     roles[TypeRole] = "type";
+    roles[SteamIdRole] = "steamId";
     return roles;
 }
 
@@ -68,31 +115,40 @@ int AccountModel::count() const
     return m_accounts.size();
 }
 
-void AccountModel::setCoverIndex(int index)
+void AccountModel::publishAccountChange(int index)
 {
-    if (m_accounts.isEmpty())
-        index = 0;
-    else
-        index = index % m_accounts.size();
-    if (m_coverIndex == index)
-        return;
-    m_coverIndex = index;
-    emit coverIndexChanged();
-    emit coverChanged();
+    if (index != m_activeIndex) {
+        m_activeIndex = index;
+        QSettings preferences(preferencesPath(), QSettings::IniFormat);
+        preferences.setValue(QStringLiteral("activeIndex"), index);
+    }
+    ++m_revision;
+    emit accountsChanged();
+    emit codeChanged();
 }
 
-QString AccountModel::coverCode() const
+void AccountModel::setActiveIndex(int index)
 {
-    if (m_coverIndex < 0 || m_coverIndex >= m_accounts.size())
-        return QStringLiteral("---");
-    return m_accounts.at(m_coverIndex)->code();
+    if (index != m_activeIndex && accountAt(index))
+        publishAccountChange(index);
 }
 
-QString AccountModel::coverName() const
+QString AccountModel::activeCode() const
 {
-    if (m_coverIndex < 0 || m_coverIndex >= m_accounts.size())
-        return QString();
-    return m_accounts.at(m_coverIndex)->name();
+    const Account *account = activeAccount();
+    return account ? account->code() : QString();
+}
+
+QString AccountModel::activeName() const
+{
+    const Account *account = activeAccount();
+    return account ? account->name() : QString();
+}
+
+int AccountModel::activeTimeLeft() const
+{
+    const Account *account = activeAccount();
+    return account ? account->timeLeft() : 0;
 }
 
 bool AccountModel::addAccountRaw(const QString &name, const QString &issuer,
@@ -115,10 +171,7 @@ bool AccountModel::addAccountRaw(const QString &name, const QString &issuer,
     m_accounts.append(account);
     endInsertRows();
     emit countChanged();
-    if (m_accounts.size() == 1)
-        emit coverChanged();
-    ++m_revision;
-    emit accountsChanged();
+    publishAccountChange(m_accounts.size() - 1);
     return true;
 }
 
@@ -171,11 +224,9 @@ bool AccountModel::importMafileJson(const QString &json, QString *error)
     QString identitySecret, deviceId;
     if (!m_storage->parseMafile(json.toUtf8(), &name, &secret, &identitySecret, &deviceId, error))
         return false;
-    if (name.isEmpty())
-        name = QStringLiteral("Steam");
     // Подготовить полный аккаунт и сохранить одним commit до изменения модели.
     Account *account = new Account;
-    account->setName(name);
+    account->setName(name.isEmpty() ? QStringLiteral("Steam") : name);
     account->setIssuer(QStringLiteral("Steam"));
     account->setType(Account::Steam);
     account->setSecret(secret);
@@ -188,23 +239,48 @@ bool AccountModel::importMafileJson(const QString &json, QString *error)
         account->setAccessToken(accessToken);
         account->setRefreshToken(refreshToken);
     }
-    if (!saveAccounts({ account })) {
+    QList<Account*> pending = m_accounts;
+    const int existing = matchingAccount(pending, account);
+    if (existing < 0) {
+        pending.append(account);
+    } else {
+        const Account *old = pending.at(existing);
+        if (name.isEmpty() && !old->name().isEmpty())
+            account->setName(old->name());
+        if (!steamId)
+            account->setSteamId(old->steamId());
+        if (account->secret() == old->secret()) {
+            if (account->identitySecret().isEmpty())
+                account->setIdentitySecret(old->identitySecret());
+            if (account->deviceId().isEmpty())
+                account->setDeviceId(old->deviceId());
+            if (accessToken.isEmpty() && refreshToken.isEmpty()) {
+                account->setAccessToken(old->accessToken());
+                account->setRefreshToken(old->refreshToken());
+            }
+        }
+        pending[existing] = account;
+    }
+    if (!saveAccounts(pending)) {
         delete account;
         if (error)
             *error = m_storageError;
         return false;
     }
-    beginResetModel();
-    qDeleteAll(m_accounts);
-    m_accounts = { account };
     account->setParent(this);
-    m_coverIndex = 0;
-    ++m_revision;
-    endResetModel();
-    emit countChanged();
-    emit coverIndexChanged();
-    emit coverChanged();
-    emit accountsChanged();
+    if (existing < 0) {
+        const int row = m_accounts.size();
+        beginInsertRows(QModelIndex(), row, row);
+        m_accounts.append(account);
+        endInsertRows();
+        publishAccountChange(row);
+        emit countChanged();
+    } else {
+        delete m_accounts.at(existing);
+        m_accounts[existing] = account;
+        emit dataChanged(index(existing), index(existing));
+        publishAccountChange(existing);
+    }
     return true;
 }
 
@@ -271,12 +347,9 @@ void AccountModel::removeAt(int index)
     beginRemoveRows(QModelIndex(), index, index);
     delete m_accounts.takeAt(index);
     endRemoveRows();
-    if (m_coverIndex >= m_accounts.size())
-        setCoverIndex(0);
+    const int selected = index < m_activeIndex ? m_activeIndex - 1 : m_activeIndex;
+    publishAccountChange(qMin(selected, m_accounts.size() - 1));
     emit countChanged();
-    emit coverChanged();
-    ++m_revision;
-    emit accountsChanged();
 }
 
 void AccountModel::tick()
@@ -286,7 +359,7 @@ void AccountModel::tick()
         const QModelIndex last = createIndex(m_accounts.size() - 1, 0);
         emit dataChanged(first, last, QVector<int>() << CodeRole << TimeLeftRole);
     }
-    emit coverChanged();
+    emit codeChanged();
 }
 
 Account *AccountModel::accountAt(int index) const
@@ -303,15 +376,11 @@ bool AccountModel::saveSession()
 
 QString AccountModel::steamExportUrl() const
 {
-    for (int i = 0; i < m_accounts.size(); ++i) {
-        const Account *account = m_accounts.at(i);
-        if (account->type() == Account::Steam) {
-            return QStringLiteral("otpauth://totp/Steam:%1?secret=%2&period=30&digits=5&issuer=Steam&encoder=steam")
-                    .arg(QString::fromUtf8(QUrl::toPercentEncoding(account->name())),
-                         base32Encode(account->secret()));
-        }
-    }
-    return QString();
+    const Account *account = activeAccount();
+    if (!account || account->type() != Account::Steam)
+        return QString();
+    return QStringLiteral("otpauth://totp/Steam:%1?secret=%2&period=30&digits=5&issuer=Steam&encoder=steam")
+            .arg(QString::fromUtf8(QUrl::toPercentEncoding(account->name())), base32Encode(account->secret()));
 }
 
 void AccountModel::setStorageError(const QString &error)
@@ -385,15 +454,11 @@ bool AccountModel::importBackup(const QString &filePath, const QString &password
     }
     const int changed = imported.size();
     for (Account *incoming : imported) {
-        Account *existing = 0;
-        for (Account *current : pending) {
-            if (current->name() == incoming->name() && current->steamId() == incoming->steamId()) {
-                existing = current;
-                break;
-            }
-        }
-        if (existing) {
-            copyFields(incoming, existing);
+        const int existing = matchingAccount(pending, incoming);
+        if (existing >= 0) {
+            if (!incoming->steamId())
+                incoming->setSteamId(pending.at(existing)->steamId());
+            copyFields(incoming, pending.at(existing));
             delete incoming;
         } else {
             pending.append(incoming);
@@ -410,11 +475,9 @@ bool AccountModel::importBackup(const QString &filePath, const QString &password
         m_accounts = pending;
         for (Account *account : m_accounts)
             account->setParent(this);
-        ++m_revision;
         endResetModel();
+        publishAccountChange(qMax(0, m_activeIndex));
         emit countChanged();
-        emit coverChanged();
-        emit accountsChanged();
     } else {
         qDeleteAll(pending);
     }

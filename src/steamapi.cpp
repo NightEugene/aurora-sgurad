@@ -32,8 +32,8 @@ QByteArray base64UrlSafe(const QByteArray &data)
 
 }
 
-SteamApiClient::SteamApiClient()
-    : m_nam(new QNetworkAccessManager)
+SteamApiClient::SteamApiClient(QNetworkAccessManager *manager)
+    : m_nam(manager ? manager : new QNetworkAccessManager)
 {
 }
 
@@ -52,6 +52,9 @@ SteamApiResult SteamApiClient::call(const QString &interface, const QString &met
     QUrl url(apiBase + QLatin1Char('/') + interface + QLatin1Char('/') + method
              + QLatin1String("/v") + QString::number(version));
     QUrlQuery urlQuery;
+
+    if (!accessToken.isEmpty())
+        urlQuery.addQueryItem(QStringLiteral("access_token"), accessToken);
 
     QNetworkRequest request;
     QByteArray postData;
@@ -73,10 +76,6 @@ SteamApiResult SteamApiClient::call(const QString &interface, const QString &met
         postData = QByteArray("input_protobuf_encoded=")
                 + QUrl::toPercentEncoding(QString::fromLatin1(protoBody.toBase64()));
     }
-    if (!accessToken.isEmpty())
-        request.setRawHeader("Authorization",
-                             QByteArray("Bearer ") + accessToken.toUtf8());
-
     QNetworkReply *reply = isGet ? m_nam->get(request) : m_nam->post(request, postData);
     QEventLoop loop;
     QTimer timeout;
@@ -90,13 +89,15 @@ SteamApiResult SteamApiClient::call(const QString &interface, const QString &met
 
     result.eresult = reply->rawHeader("x-eresult").toInt();
     result.errorMessage = QString::fromUtf8(reply->rawHeader("x-error_message"));
-    result.unauthorized = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 401;
-    if (reply->error() == QNetworkReply::NoError && reply->isFinished()) {
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    result.unauthorized = status == 401 || result.eresult == 15 || result.eresult == 21;
+    if (reply->error() == QNetworkReply::NoError && status >= 200 && status < 300) {
         *responseBody = reply->readAll();
         result.ok = true;
     } else {
-        m_lastError = reply->error() != QNetworkReply::NoError
-                ? reply->errorString() : QStringLiteral("Таймаут запроса");
+        // errorString() может содержать URL с токеном.
+        m_lastError = status ? QStringLiteral("Steam вернул HTTP %1").arg(status)
+                             : QStringLiteral("Ошибка сети Steam (%1)").arg(reply->error());
         result.errorMessage = m_lastError;
         qWarning("steamapi %s/%s failed: http=%d eresult=%d",
                  interface.toUtf8().constData(), method.toUtf8().constData(),
@@ -405,7 +406,7 @@ bool SteamApiClient::parseChallengeUrl(const QString &url, int *version, quint64
     bool okV = false, okC = false;
     const int v = parts.at(1).toInt(&okV);
     const quint64 c = parts.at(2).toULongLong(&okC);
-    if (!okV || !okC)
+    if (!okV || !okC || v < 0 || v > 65535 || c == 0)
         return false;
     if (version)
         *version = v;
@@ -475,6 +476,7 @@ bool SteamApiClient::getAuthSessionInfo(quint64 clientId, const QString &accessT
     out->country = reader.string(5);
     out->platformType = (int)reader.varint(6);
     out->deviceName = reader.string(7);
+    out->version = int(reader.varint(8, 1));
     return true;
 }
 
@@ -517,7 +519,7 @@ QString SteamApiClient::confirmationHash(const QByteArray &identitySecret, quint
 
 static bool runCommunityGet(QNetworkAccessManager *nam, const QString &path,
                             const QUrlQuery &query, quint64 steamId,
-                            const QString &accessToken, QByteArray *out, QString *error)
+                            const QString &accessToken, QJsonObject *out, bool *needAuth, QString *error)
 {
     QUrl url(communityBase + path);
     url.setQuery(query);
@@ -529,6 +531,7 @@ static bool runCommunityGet(QNetworkAccessManager *nam, const QString &path,
             + QByteArray::number(steamId)
             + "; steamLoginSecure=" + QByteArray::number(steamId)
             + "||" + accessToken.toUtf8();
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setRawHeader("Cookie", cookie);
 
     QNetworkReply *reply = nam->get(request);
@@ -542,14 +545,32 @@ static bool runCommunityGet(QNetworkAccessManager *nam, const QString &path,
     if (!reply->isFinished())
         reply->abort();
 
-    const bool ok = reply->error() == QNetworkReply::NoError && reply->isFinished();
-    if (ok)
-        *out = reply->readAll();
-    else if (error)
-        *error = reply->error() != QNetworkReply::NoError
-                ? reply->errorString() : QStringLiteral("Таймаут запроса");
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QUrl redirect = url.resolved(reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl());
+    bool auth = status == 401 || (status >= 300 && status < 400
+            && redirect.host() == url.host() && redirect.path().startsWith(QLatin1String("/login")));
+    QString message;
+    if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
+        message = status ? QStringLiteral("Steam вернул HTTP %1").arg(status)
+                         : QStringLiteral("Ошибка сети Steam (%1)").arg(reply->error());
+    } else {
+        *out = QJsonDocument::fromJson(reply->readAll()).object();
+        auth = out->value(QStringLiteral("needauth")).toBool()
+                || out->value(QStringLiteral("needsauth")).toBool();
+        if (!out->value(QStringLiteral("success")).toBool() || auth) {
+            message = out->value(QStringLiteral("message")).toString();
+            if (message.isEmpty())
+                message = out->value(QStringLiteral("detail")).toString();
+            if (message.isEmpty())
+                message = QStringLiteral("Steam вернул ошибку подтверждения или неожиданный ответ");
+        }
+    }
+    if (needAuth)
+        *needAuth = auth;
+    if (error)
+        *error = auth ? QStringLiteral("Steam требует повторной авторизации") : message;
     delete reply;
-    return ok;
+    return message.isEmpty();
 }
 
 static QUrlQuery confQuery(const QByteArray &identitySecret, const QString &deviceId,
@@ -558,8 +579,9 @@ static QUrlQuery confQuery(const QByteArray &identitySecret, const QString &devi
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("p"), deviceId);
     query.addQueryItem(QStringLiteral("a"), QString::number(steamId));
-    query.addQueryItem(QStringLiteral("k"),
-                       SteamApiClient::confirmationHash(identitySecret, time, tag));
+    // QUrlQuery оставляет буквальный плюс, который form-декодер читает как пробел.
+    const QString hash = SteamApiClient::confirmationHash(identitySecret, time, tag);
+    query.addQueryItem(QStringLiteral("k"), QString::fromLatin1(QUrl::toPercentEncoding(hash)));
     query.addQueryItem(QStringLiteral("t"), QString::number(time));
     query.addQueryItem(QStringLiteral("m"), QStringLiteral("react"));
     query.addQueryItem(QStringLiteral("tag"), QString::fromUtf8(tag));
@@ -576,24 +598,11 @@ bool SteamApiClient::getConfirmations(const QByteArray &identitySecret,
     if (time == 0)
         time = (quint64)QDateTime::currentDateTime().toTime_t();
 
-    QByteArray body;
+    QJsonObject root;
     if (!runCommunityGet(m_nam, QStringLiteral("/mobileconf/getlist"),
                          confQuery(identitySecret, deviceId, steamId, time, "conf"),
-                         steamId, accessToken, &body, errorMessage)) {
-        qWarning("getlist network error: %s", errorMessage ? errorMessage->toUtf8().constData() : "");
+                         steamId, accessToken, &root, needAuth, errorMessage))
         return false;
-    }
-
-    const QJsonObject root = QJsonDocument::fromJson(body).object();
-    if (needAuth)
-        *needAuth = root.value(QStringLiteral("needauth")).toBool();
-    if (!root.value(QStringLiteral("success")).toBool()) {
-        const QString msg = root.value(QStringLiteral("message")).toString();
-        qWarning("getlist failed: %s", msg.toUtf8().constData());
-        if (errorMessage)
-            *errorMessage = msg;
-        return false;
-    }
 
     const QJsonArray conf = root.value(QStringLiteral("conf")).toArray();
     for (int i = 0; i < conf.size(); ++i) {
@@ -623,27 +632,13 @@ bool SteamApiClient::sendConfirmation(const QByteArray &identitySecret,
     if (time == 0)
         time = (quint64)QDateTime::currentDateTime().toTime_t();
 
-    QUrlQuery query = confQuery(identitySecret, deviceId, steamId, time, "conf");
-    query.addQueryItem(QStringLiteral("op"), accept ? QStringLiteral("allow")
-                                                    : QStringLiteral("cancel"));
+    const QByteArray operation = accept ? "allow" : "cancel";
+    QUrlQuery query = confQuery(identitySecret, deviceId, steamId, time, operation);
+    query.addQueryItem(QStringLiteral("op"), QString::fromLatin1(operation));
     query.addQueryItem(QStringLiteral("cid"), confId);
     query.addQueryItem(QStringLiteral("ck"), nonce);
 
-    QByteArray body;
-    if (!runCommunityGet(m_nam, QStringLiteral("/mobileconf/ajaxop"), query,
-                         steamId, accessToken, &body, errorMessage))
-        return false;
-
-    const QJsonObject root = QJsonDocument::fromJson(body).object();
-    if (needAuth)
-        *needAuth = root.value(QStringLiteral("needsauth")).toBool()
-                || root.value(QStringLiteral("needauth")).toBool();
-    if (!root.value(QStringLiteral("success")).toBool()) {
-        const QString msg = root.value(QStringLiteral("message")).toString();
-        qWarning("ajaxop failed: %s", msg.toUtf8().constData());
-        if (errorMessage)
-            *errorMessage = msg;
-        return false;
-    }
-    return true;
+    QJsonObject root;
+    return runCommunityGet(m_nam, QStringLiteral("/mobileconf/ajaxop"), query,
+                           steamId, accessToken, &root, needAuth, errorMessage);
 }

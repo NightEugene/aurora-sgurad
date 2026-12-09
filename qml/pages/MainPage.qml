@@ -23,6 +23,15 @@ Page {
         id: headerMenu
 
         PopupMenuItem {
+            visible: accountModel.count > 1
+            text: qsTr("Выбрать аккаунт")
+            hint: accountModel.activeName
+            icon.source: "image://theme/icon-m-person"
+            onClicked: pageStack.push(Qt.resolvedUrl("AccountsPage.qml"))
+        }
+
+        PopupMenuItem {
+            enabled: steamAuth.hasAccount
             text: qsTr("Войти по QR")
             hint: qsTr("Подтвердить вход на другом устройстве")
             icon.source: "image://theme/icon-m-qr-small"
@@ -39,6 +48,7 @@ Page {
         }
 
         PopupMenuItem {
+            enabled: steamAuth.hasAccount
             text: qsTr("Экспорт в QR")
             hint: qsTr("Перенести секрет 2FA")
             icon.source: "image://theme/icon-m-share"
@@ -60,6 +70,7 @@ Page {
         }
 
         PopupMenuItem {
+            enabled: steamAuth.hasAccount
             text: qsTr("Подтверждения")
             hint: qsTr("Трейды, маркет, входы")
             icon.source: "image://theme/icon-m-note"
@@ -76,6 +87,7 @@ Page {
         }
 
         PopupMenuItem {
+            enabled: steamAuth.hasAccount
             text: qsTr("Привязать новый Guard")
             hint: qsTr("Setup по SMS, заменяет текущий")
             icon.source: "image://theme/icon-m-add"
@@ -116,15 +128,15 @@ Page {
         font.pixelSize: Theme.fontSizeSmall
     }
 
-    SilicaListView {
-        id: listView
+    SilicaFlickable {
+        id: cardArea
+        contentHeight: height
         anchors {
             top: storageErrorLabel.bottom
             left: parent.left
             right: parent.right
             bottom: parent.bottom
         }
-        model: accountModel
 
         ViewPlaceholder {
             enabled: accountModel.count === 0
@@ -132,10 +144,11 @@ Page {
             hintText: qsTr("Импортируйте maFile через меню в шапке")
         }
 
-        delegate: ListItem {
+        ListItem {
             id: delegate
-            width: listView.width
-            contentHeight: listView.height
+            anchors.fill: parent
+            visible: accountModel.count > 0
+            contentHeight: cardArea.height
 
             readonly property color steamBg: "#1b2838"
             readonly property color steamRing: "#2a475e"
@@ -143,7 +156,7 @@ Page {
             readonly property color steamText: "#c7d5e0"
 
             onClicked: {
-                clipboard.copy(model.code)
+                clipboard.copy(accountModel.activeCode)
                 copyHint.text = qsTr("Код скопирован")
                 copyHint.opacity = 1
                 hintTimer.restart()
@@ -163,9 +176,7 @@ Page {
                 }
                 width: Math.min(implicitWidth, parent.width - 2 * Theme.horizontalPageMargin)
                 truncationMode: TruncationMode.Fade
-                text: model.issuer.length > 0
-                      ? model.issuer + ": " + model.name
-                      : model.name
+                text: accountModel.activeName
                 color: delegate.steamText
                 font.pixelSize: Theme.fontSizeMedium
             }
@@ -176,10 +187,10 @@ Page {
                     horizontalCenter: parent.horizontalCenter
                     verticalCenter: parent.verticalCenter
                 }
-                width: Math.min(listView.width, listView.height) * 0.75
+                width: Math.min(cardArea.width, cardArea.height) * 0.75
                 height: width
 
-                property int timeLeft: model.timeLeft
+                property int timeLeft: accountModel.activeTimeLeft
                 onTimeLeftChanged: ring.requestPaint()
 
                 Canvas {
@@ -215,7 +226,7 @@ Page {
 
                 Label {
                     anchors.centerIn: parent
-                    text: model.code
+                    text: accountModel.activeCode
                     color: "#ffffff"
                     font.pixelSize: Theme.fontSizeHuge * 1.4
                     font.bold: true
@@ -228,7 +239,7 @@ Page {
                         bottom: parent.bottom
                         bottomMargin: Theme.paddingLarge * 2
                     }
-                    text: model.timeLeft
+                    text: accountModel.activeTimeLeft
                     color: delegate.steamText
                     font.pixelSize: Theme.fontSizeSmall
                 }
@@ -261,6 +272,5 @@ Page {
             }
         }
 
-        VerticalScrollDecorator {}
     }
 }

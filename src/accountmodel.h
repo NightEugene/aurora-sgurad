@@ -10,9 +10,10 @@ class AccountModel : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
-    Q_PROPERTY(int coverIndex READ coverIndex WRITE setCoverIndex NOTIFY coverIndexChanged)
-    Q_PROPERTY(QString coverCode READ coverCode NOTIFY coverChanged)
-    Q_PROPERTY(QString coverName READ coverName NOTIFY coverChanged)
+    Q_PROPERTY(int activeIndex READ activeIndex WRITE setActiveIndex NOTIFY accountsChanged)
+    Q_PROPERTY(QString activeName READ activeName NOTIFY accountsChanged)
+    Q_PROPERTY(QString activeCode READ activeCode NOTIFY codeChanged)
+    Q_PROPERTY(int activeTimeLeft READ activeTimeLeft NOTIFY codeChanged)
     Q_PROPERTY(QString storageError READ storageError NOTIFY storageErrorChanged)
     Q_PROPERTY(QString backupError READ backupError NOTIFY backupErrorChanged)
     Q_PROPERTY(int lastImportCount READ lastImportCount NOTIFY lastImportCountChanged)
@@ -23,7 +24,8 @@ public:
         IssuerRole,
         CodeRole,
         TimeLeftRole,
-        TypeRole
+        TypeRole,
+        SteamIdRole
     };
 
     explicit AccountModel(AccountStorage *storage, QObject *parent = 0);
@@ -33,10 +35,12 @@ public:
     QHash<int, QByteArray> roleNames() const;
 
     int count() const;
-    int coverIndex() const { return m_coverIndex; }
-    void setCoverIndex(int index);
-    QString coverCode() const;
-    QString coverName() const;
+    int activeIndex() const { return m_activeIndex; }
+    void setActiveIndex(int index);
+    Account *activeAccount() const { return accountAt(m_activeIndex); }
+    QString activeName() const;
+    QString activeCode() const;
+    int activeTimeLeft() const;
 
     Q_INVOKABLE QString importMafileFromPath(const QString &path);
     Q_INVOKABLE QString importMafileFromJson(const QString &json);
@@ -60,8 +64,7 @@ public:
 
 signals:
     void countChanged();
-    void coverIndexChanged();
-    void coverChanged();
+    void codeChanged();
     void storageErrorChanged();
     void backupErrorChanged();
     void lastImportCountChanged();
@@ -71,6 +74,7 @@ private slots:
     void tick();
 
 private:
+    void publishAccountChange(int activeIndex);
     bool save();
     bool saveAccounts(const QList<Account*> &accounts);
     void setStorageError(const QString &error);
@@ -83,7 +87,7 @@ private:
 
     AccountStorage *m_storage;
     QList<Account*> m_accounts;
-    int m_coverIndex;
+    int m_activeIndex;
     QString m_storageError;
     QString m_backupError;
     int m_lastImportCount;

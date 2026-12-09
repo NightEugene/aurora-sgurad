@@ -15,7 +15,13 @@ Page {
         steamAuth.fetchConfirmations()
     }
 
-    Component.onCompleted: load()
+    property bool loadOnActivation: true
+    onStatusChanged: {
+        if (status === PageStatus.Active && loadOnActivation) {
+            loadOnActivation = false
+            load()
+        }
+    }
 
     Connections {
         target: steamAuth
@@ -27,24 +33,20 @@ Page {
             var login = pageStack.push(Qt.resolvedUrl("LoginPage.qml"))
             login.loggedIn.connect(function() {
                 page.loginPushed = false
+                page.loadOnActivation = true
                 pageStack.pop(page)
-                page.load()
             })
             login.Component.onDestruction.connect(function() {
                 page.loginPushed = false
             })
         }
         onConfirmationsReady: {
-            errorLabel.text = ""
             listView.PullToRefresh.refreshCompleted(true)
         }
         onConfirmationsFailed: {
-            errorLabel.text = error
             listView.PullToRefresh.refreshCompleted(false)
         }
         onSessionResponded: {
-            if (ok)
-                errorLabel.text = ""
             resultLabel.text = ok
                     ? (confirmed ? qsTr("Вход подтверждён") : qsTr("Вход отклонён"))
                     : error
@@ -56,7 +58,8 @@ Page {
 
     AppBar {
         id: appBar
-        headerText: qsTr("Подтверждения")
+        headerText: accountModel.count > 1 ? qsTr("Подтверждения · %1").arg(steamAuth.accountName)
+                                           : qsTr("Подтверждения")
 
         AppBarSpacer {}
     }
@@ -176,7 +179,8 @@ Page {
             width: parent.width - 2 * Theme.horizontalPageMargin
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
-            visible: listView.count === 0 && steamAuth.sessionCount === 0 && !steamAuth.busy
+            visible: listView.count === 0 && steamAuth.sessionCount === 0
+                     && !steamAuth.busy && steamAuth.error.length === 0
             text: qsTr("Нет подтверждений.\nПотяните вниз, чтобы обновить.")
             color: Theme.secondaryColor
         }
@@ -251,7 +255,7 @@ Page {
     Label {
         id: resultLabel
         anchors {
-            bottom: errorLabel.top
+            bottom: parent.bottom
             bottomMargin: Theme.paddingMedium
             horizontalCenter: parent.horizontalCenter
         }
@@ -268,17 +272,4 @@ Page {
         onTriggered: resultLabel.visible = false
     }
 
-    Label {
-        id: errorLabel
-        anchors {
-            bottom: parent.bottom
-            bottomMargin: Theme.paddingLarge
-            horizontalCenter: parent.horizontalCenter
-        }
-        width: parent.width - 2 * Theme.horizontalPageMargin
-        visible: text.length > 0
-        wrapMode: Text.Wrap
-        color: Theme.errorColor
-        font.pixelSize: Theme.fontSizeSmall
-    }
 }
