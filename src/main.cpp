@@ -503,7 +503,7 @@ int main(int argc, char *argv[])
     QScopedPointer<QGuiApplication> app(Aurora::Application::application(argc, argv));
     app->setOrganizationName(QStringLiteral("ru.nighteugene"));
     app->setApplicationName(QStringLiteral("sguard"));
-    app->setApplicationVersion(QStringLiteral("1.1.0"));
+    app->setApplicationVersion(QStringLiteral("1.1.1"));
     qInstallMessageHandler(guiMessageHandler);
     AccountStorage::migrateLegacyDir();
     QDir().mkpath(AccountStorage::storageDir());

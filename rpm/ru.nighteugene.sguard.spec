@@ -4,7 +4,7 @@
 %bcond_with keystore_permission
 
 Name:       ru.nighteugene.sguard
-Version:    1.1.0
+Version:    1.1.1
 Release:    1
 Summary:    Steam Guard / TOTP authenticator
 License:    GPLv3
@@ -53,6 +53,9 @@ sed -i '/^Permissions=/s/$/;Keystore/' %{buildroot}%{_datadir}/applications/%{na
 /usr/share/icons/hicolor/172x172/apps/ru.nighteugene.sguard.png
 
 %changelog
+* Tue Dec 15 2026 Eugene Todoruk <nighteugene@ya.ru> 1.1.1-1
+- Update the SGuard application icon
+
 * Wed Dec 09 2026 Eugene Todoruk <nighteugene@ya.ru> 1.1.0-1
 - Add multiple Steam accounts and account selection
 

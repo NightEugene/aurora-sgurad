@@ -2,7 +2,7 @@
 
 SGuard — неофициальное приложение Steam Guard для ОС Аврора. Оно генерирует коды входа, позволяет подтверждать операции Steam и входить на других устройствах по QR-коду.
 
-Текущая версия: **1.1.0**.
+Текущая версия: **1.1.1**.
 
 ## Возможности
 
@@ -90,12 +90,12 @@ AURORA_SDK_DIR="/путь/к/AuroraSDK/sdk/<версия>"
 for BUILD_ARCH in aarch64 armv7hl x86_64; do
     "$AURORA_SDK_DIR/tools/apptool" build "--$BUILD_ARCH" \
         --srcdir=/workspace \
-        --dstdir="/workspace/build-docker/release-1.1.0/$BUILD_ARCH" \
+        --dstdir="/workspace/build-docker/release-1.1.1/$BUILD_ARCH" \
         --specfile=/workspace/rpm/ru.nighteugene.sguard.spec
 done
 ```
 
-`apptool` собирает, подписывает и валидирует пакет. Готовые RPM находятся в `build-docker/release-1.1.0/<архитектура>/RPMS/`.
+`apptool` собирает, подписывает и валидирует пакет. Готовые RPM находятся в `build-docker/release-1.1.1/<архитектура>/RPMS/`.
 
 Регрессионные тесты запускаются в x86_64 окружении SDK с Qt Test и QCA:
 
